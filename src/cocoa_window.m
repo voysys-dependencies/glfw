@@ -40,7 +40,12 @@
 static GLFWbool cursorInContentArea(_GLFWwindow* window)
 {
     const NSPoint pos = [window->ns.object mouseLocationOutsideOfEventStream];
-    return [window->ns.view mouse:pos inRect:[window->ns.view frame]];
+    if (![window->ns.view mouse:pos inRect:[window->ns.view frame]])
+        return GLFW_FALSE;
+
+    const NSPoint point = [NSEvent mouseLocation];
+    return [NSWindow windowNumberAtPoint:point belowWindowWithWindowNumber:0] ==
+           [window->ns.object windowNumber];
 }
 
 // Hides the cursor if not already hidden
@@ -105,8 +110,10 @@ static void updateCursorMode(_GLFWwindow* window)
         //       made in _glfwSetCursorPosCocoa as part of a workaround
     }
 
-    if (cursorInContentArea(window))
+    if (window->cursorMode == GLFW_CURSOR_DISABLED || cursorInContentArea(window))
         updateCursorImage(window);
+    else
+        showCursor(window);
 }
 
 // Make the specified window and its video mode active on its monitor
@@ -259,6 +266,13 @@ static const NSRange kEmptyRange = { NSNotFound, 0 };
         window->ns.height = contentRect.size.height;
         _glfwInputWindowSize(window, contentRect.size.width, contentRect.size.height);
     }
+
+    if (window->cursorMode == GLFW_CURSOR_HIDDEN &&
+        _glfwWindowFocusedCocoa(window) &&
+        !cursorInContentArea(window))
+    {
+        showCursor(window);
+    }
 }
 
 - (void)windowDidMove:(NSNotification *)notification
@@ -272,6 +286,13 @@ static const NSRange kEmptyRange = { NSNotFound, 0 };
     int x, y;
     _glfwGetWindowPosCocoa(window, &x, &y);
     _glfwInputWindowPos(window, x, y);
+
+    if (window->cursorMode == GLFW_CURSOR_HIDDEN &&
+        _glfwWindowFocusedCocoa(window) &&
+        !cursorInContentArea(window))
+    {
+        showCursor(window);
+    }
 }
 
 - (void)windowDidMiniaturize:(NSNotification *)notification
@@ -303,6 +324,8 @@ static const NSRange kEmptyRange = { NSNotFound, 0 };
 {
     if (window->monitor && window->autoIconify)
         _glfwIconifyWindowCocoa(window);
+
+    showCursor(window);
 
     _glfwInputWindowFocus(window, GLFW_FALSE);
 }
@@ -393,7 +416,13 @@ static const NSRange kEmptyRange = { NSNotFound, 0 };
 
 - (void)cursorUpdate:(NSEvent *)event
 {
-    updateCursorImage(window);
+    if (_glfwWindowFocusedCocoa(window))
+    {
+        if (cursorInContentArea(window))
+            updateCursorImage(window);
+        else if (window->cursorMode == GLFW_CURSOR_HIDDEN)
+            showCursor(window);
+    }
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event
@@ -498,8 +527,12 @@ static const NSRange kEmptyRange = { NSNotFound, 0 };
 
 - (void)mouseEntered:(NSEvent *)event
 {
-    if (window->cursorMode == GLFW_CURSOR_HIDDEN)
+    if (window->cursorMode == GLFW_CURSOR_HIDDEN &&
+        _glfwWindowFocusedCocoa(window) &&
+        cursorInContentArea(window))
+    {
         hideCursor(window);
+    }
 
     _glfwInputCursorEnter(window, GLFW_TRUE);
 }
@@ -989,6 +1022,9 @@ GLFWbool _glfwCreateWindowCocoa(_GLFWwindow* window,
 void _glfwDestroyWindowCocoa(_GLFWwindow* window)
 {
     @autoreleasepool {
+
+    if (_glfwWindowFocusedCocoa(window) || _glfw.ns.disabledCursorWindow == window)
+        showCursor(window);
 
     if (_glfw.ns.disabledCursorWindow == window)
         _glfw.ns.disabledCursorWindow = NULL;
@@ -1616,7 +1652,11 @@ void _glfwSetCursorPosCocoa(_GLFWwindow* window, double x, double y)
 {
     @autoreleasepool {
 
-    updateCursorImage(window);
+    if (_glfwWindowFocusedCocoa(window) &&
+        (window->cursorMode == GLFW_CURSOR_DISABLED || cursorInContentArea(window)))
+    {
+        updateCursorImage(window);
+    }
 
     const NSRect contentRect = [window->ns.view frame];
     // NOTE: The returned location uses base 0,1 not 0,0
@@ -1660,6 +1700,8 @@ void _glfwSetCursorModeCocoa(_GLFWwindow* window, int mode)
 
     if (_glfwWindowFocusedCocoa(window))
         updateCursorMode(window);
+    else if (mode == GLFW_CURSOR_NORMAL && !_glfw.ns.disabledCursorWindow)
+        showCursor(window);
 
     } // autoreleasepool
 }
@@ -1848,8 +1890,13 @@ void _glfwDestroyCursorCocoa(_GLFWcursor* cursor)
 void _glfwSetCursorCocoa(_GLFWwindow* window, _GLFWcursor* cursor)
 {
     @autoreleasepool {
-    if (cursorInContentArea(window))
-        updateCursorImage(window);
+    if (_glfwWindowFocusedCocoa(window))
+    {
+        if (cursorInContentArea(window))
+            updateCursorImage(window);
+        else if (window->cursorMode == GLFW_CURSOR_HIDDEN)
+            showCursor(window);
+    }
     } // autoreleasepool
 }
 
